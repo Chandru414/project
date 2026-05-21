@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Terait</title>
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script type="module">
+    import * as THREE from 'https://unpkg.com/three@0.152.2/build/three.module.js'
+    import { gsap } from 'https://cdn.skypack.dev/gsap'
+    import { ScrollTrigger } from 'https://cdn.skypack.dev/gsap/ScrollTrigger'
+
+    window.THREE = THREE
+    window.gsap = gsap
+    window.ScrollTrigger = ScrollTrigger
+
+    gsap.registerPlugin(ScrollTrigger)
+
+    window.addEventListener('DOMContentLoaded', () => {
+
+      const canvas = document.getElementById('webgl')
+
+      const scene = new THREE.Scene()
+      scene.fog = new THREE.Fog(0x050816, 8, 28)
+
+      const renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: true,
+        alpha: true,
+        powerPreference: 'high-performance'
+      })
+
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+      renderer.setSize(window.innerWidth, window.innerHeight)
+      renderer.outputColorSpace = THREE.SRGBColorSpace
+      renderer.shadowMap.enabled = true
+
+      const camera = new THREE.PerspectiveCamera(
+        40,
+        window.innerWidth / window.innerHeight,
+        0.1,
+        100
+      )
+
+      camera.position.set(0, 0, 9)
+
+      const ambient = new THREE.AmbientLight(0xffffff, 0.55)
+      scene.add(ambient)
+
+      const directional = new THREE.DirectionalLight(0x7dc3ff, 3)
+      directional.position.set(6, 8, 8)
+      scene.add(directional)
+
+      const rim = new THREE.PointLight(0x66ccff, 15, 30)
+      rim.position.set(-6, 1, -5)
+      scene.add(rim)
+
+      const back = new THREE.PointLight(0xffffff, 6, 20)
+      back.position.set(0, -3, -10)
+      scene.add(back)
+
+      const root = new THREE.Group()
+      scene.add(root)
+
+      const glassMaterial = new THREE.MeshPhysicalMaterial({
+        color: '#89c2ff',
+        metalness: 0.9,
+        roughness: 0.15,
+        emissive: '#1d4ed8',
+        emissiveIntensity: 0.35,
+        clearcoat: 1,
+      })
+
+      const parts = []
+
+      const palette = [
+        '#60a5fa',
+        '#7dd3fc',
+        '#93c5fd',
+        '#38bdf8',
+        '#818cf8',
+        '#c4b5fd',
+      ]
+
+      const spacing = 1.05
+      const cubeSize = 0.92
+
+      let index = 0
+
+      for (let x = -1; x <= 1; x++) {
+        for (let y = -1; y <= 1; y++) {
+          for (let z = -1; z <= 1; z++) {
+
+            const material = glassMaterial.clone()
+            material.color = new THREE.Color(palette[index % palette.length])
+
+            const mesh = new THREE.Mesh(
+              new THREE.BoxGeometry(cubeSize, cubeSize, cubeSize),
+              material
+            )
+
+            const origin = new THREE.Vector3(
+              x * spacing,
+              y * spacing,
+              z * spacing
+            )
+
+            const explode = new THREE.Vector3(
+              x * (3 + Math.abs(x) * 1.5),
+              y * (3 + Math.abs(y) * 1.5),
+              z * (3 + Math.abs(z) * 1.5)
+            )
+
+            mesh.position.copy(origin)
+
+            mesh.userData.origin = origin
+            mesh.userData.explode = explode
+
+            root.add(mesh)
+            parts.push(mesh)
+
+            index++
+          }
+        }
+      }
+
+      const particlesGeometry = new THREE.BufferGeometry()
+      const particlesCount = 2000
+      const positions = new Float32Array(particlesCount * 3)
+
+      for (let i = 0; i < particlesCount * 3; i++) {
+        positions[i] = (Math.random() - 0.5) * 60
+      }
+
+      particlesGeometry.setAttribute(
+        'position',
+        new THREE.BufferAttribute(positions, 3)
+      )
+
+      const particles = new THREE.Points(
+        particlesGeometry,
+        new THREE.PointsMaterial({
+          size: 0.03,
+          color: '#7dd3fc'
+        })
+      )
+
+      scene.add(particles)
+
+      const progress = {
+        value: 0,
+        velocity: 0
+      }
+
+      const introRotation = {
+        active: true,
+        isDragging: false,
+        lastX: 0,
+        targetRotationY: 0
+      }
+
+      ScrollTrigger.create({
+        trigger: document.body,
+        start: 'top top',
+        end: 'bottom bottom',
+        scrub: true,
+        onUpdate: (self) => {
+          progress.value = self.progress
+          progress.velocity = self.getVelocity()
+
+          if (self.progress > 0.02) {
+            introRotation.active = false
+          }
+        }
+      })
+
+      window.addEventListener('pointerdown', (e) => {
+        if (!introRotation.active) return
+
+        introRotation.isDragging = true
+        introRotation.lastX = e.clientX
+      })
+
+      window.addEventListener('pointerup', () => {
+        introRotation.isDragging = false
+      })
+
+      window.addEventListener('pointermove', (e) => {
+        if (!introRotation.active || !introRotation.isDragging) return
+
+        const delta = e.clientX - introRotation.lastX
+        introRotation.lastX = e.clientX
+
+        introRotation.targetRotationY += delta * 0.01
+
+        introRotation.targetRotationY = Math.max(
+          -Math.PI * 2,
+          Math.min(Math.PI * 2, introRotation.targetRotationY)
+        )
+      })
+
+      function updateModelState() {
+        const p = progress.value
+
+        let explodeStrength = 0
+
+        if (p < 0.45) {
+          explodeStrength = gsap.utils.mapRange(0, 0.45, 0, 1, p)
+        } else if (p < 0.7) {
+          explodeStrength = 1
+        } else {
+          explodeStrength = gsap.utils.mapRange(0.7, 1, 1, 0, p)
+        }
+
+        parts.forEach((part, i) => {
+          part.position.lerpVectors(
+            part.userData.origin,
+            part.userData.explode,
+            explodeStrength
+          )
+
+          part.rotation.x = explodeStrength * Math.PI * (0.4 + i * 0.08)
+          part.rotation.y = explodeStrength * Math.PI * (0.6 + i * 0.12)
+          part.rotation.z = explodeStrength * Math.PI * (0.15 + i * 0.03)
+        })
+
+        if (!introRotation.active) {
+          root.rotation.y += 0.004 + Math.abs(progress.velocity) * 0.00008
+        }
+
+        root.rotation.x = Math.sin(p * Math.PI) * 0.12
+
+        directional.intensity = 2 + explodeStrength * 2
+        rim.intensity = 8 + explodeStrength * 10
+      }
+
+      const clock = new THREE.Clock()
+
+      function animate() {
+        requestAnimationFrame(animate)
+
+        const elapsed = clock.getElapsedTime()
+
+        root.position.y = Math.sin(elapsed * 1.2) * 0.12
+
+        if (introRotation.active) {
+          root.rotation.y +=
+            (introRotation.targetRotationY - root.rotation.y) * 0.08
+        }
+
+        camera.lookAt(root.position)
+
+        particles.rotation.y += 0.0004
+        particles.rotation.x += 0.0002
+
+        updateModelState()
+
+        renderer.render(scene, camera)
+      }
+
+      animate()
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight
+        camera.updateProjectionMatrix()
+
+        renderer.setSize(window.innerWidth, window.innerHeight)
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+      })
+
+      console.log('THREE loaded:', typeof THREE !== 'undefined')
+      console.log('GSAP loaded:', typeof gsap !== 'undefined')
+    })
+  </script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      overflow-x: hidden;
+      background: #030712;
+      color: white;
+      font-family: Inter, sans-serif;
+    }
+
+    canvas {
+      display: block;
+    }
+
+    .glass {
+      backdrop-filter: blur(18px);
+      background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.08);
+      box-shadow: 0 10px 40px rgba(0,0,0,0.4);
+    }
+
+    .gradient-bg {
+      background:
+        radial-gradient(circle at top, rgba(59,130,246,0.18), transparent 35%),
+        radial-gradient(circle at bottom right, rgba(255,255,255,0.08), transparent 25%),
+        linear-gradient(to bottom, #030712, #020617 40%, #000000);
+    }
+
+    .noise::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px);
+      background-size: 80px 80px;
+      opacity: 0.2;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+
+  <nav class="fixed top-0 left-0 right-0 z-50 px-8 py-6 backdrop-blur-xl bg-black/20 border-b border-white/5">
+    <div class="max-w-7xl mx-auto flex items-center justify-between">
+      <div class="flex items-center gap-4">
+        <!-- <div class="w-12 h-12 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center backdrop-blur-xl shadow-xl">
+          <div class="text-xl font-black tracking-[0.2em] text-white">
+            N
+          </div>
+          
+        </div> -->
+<img src="logo.png" width="132" height="48">
+        <!-- <div class="text-lg font-semibold tracking-[0.25em] text-white">
+          NOVA
+        </div> -->
+      </div>
+
+      <div class="flex items-center gap-4">
+        <button class="px-5 py-2 rounded-full glass text-sm tracking-wide">
+          Product
+        </button>
+
+        <button class="px-5 py-2 rounded-full glass text-sm tracking-wide">
+          Experience
+        </button>
+
+        <button class="px-5 py-2 rounded-full bg-white text-black text-sm font-semibold">
+          Contact
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <div class="fixed inset-0 z-30 pointer-events-none">
+    <canvas id="webgl"></canvas>
+  </div>
+
+  <section class="relative min-h-screen flex items-center gradient-bg noise px-8 z-10">
+    <div class="max-w-7xl mx-auto w-full relative z-40">
+      <div class="flex flex-col items-start justify-center min-h-[50vh]">
+        <div class="w-28 h-28 rounded-[2rem] glass border border-white/10 flex items-center justify-center mb-8 shadow-2xl">
+          <div class="text-4xl font-black tracking-[0.2em] text-white">
+            <img src="logo.png" width="132" height="48">
+          </div>
+        </div>
+
+        <div class="uppercase tracking-[0.35em] text-blue-300 text-sm">
+          CLICK + DRAG TO ROTATE
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="relative h-[220vh] z-10">
+    <div class="sticky top-0 min-h-screen flex items-center justify-center px-8 text-center">
+      <div>
+        <div class="uppercase tracking-[0.35em] text-blue-300 mb-6">
+          Scroll To Transform
+        </div>
+
+        <h2 class="text-5xl md:text-7xl font-black leading-none mb-8">
+          Explode
+          <span class="block text-transparent bg-clip-text bg-gradient-to-r from-cyan-300 to-white">
+            And Reconstruct
+          </span>
+        </h2>
+      </div>
+    </div>
+  </section>
+
+</body>
+</html>
